@@ -5,11 +5,16 @@ The catalog of supported soft-binding plugins is stored in the
 ``supported_algorithms`` MongoDB collection. Both ``resolution-api``
 and ``ingestion-api`` read from this collection so the response of
 ``GET /services/supportedAlgorithms`` always matches what can be routed.
+
+On Cloud Run, plugin calls carry a Google ID token for the plugin's origin
+so private (IAM invoker) Cloud Run plugins accept them.
 """
 from __future__ import annotations
 
+import os
 from dataclasses import dataclass
 from typing import Literal
+from urllib.parse import urlsplit
 
 import httpx
 
@@ -22,6 +27,9 @@ PluginType = Literal["watermark", "fingerprint"]
 
 BINDING_VALUE_HEADER = "X-Binding-Value"
 OCTET_STREAM = "application/octet-stream"
+METADATA_IDENTITY_URL = (
+    "http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/identity"
+)
 
 
 class PluginNotFoundError(LookupError):
@@ -96,11 +104,17 @@ class AsyncPluginClient:
         url = self._entry.url.rstrip("/") + "/detect"
         async with httpx.AsyncClient(timeout=self._timeout) as client:
             try:
-                r = await client.post(
-                    url,
-                    content=audio_bytes,
-                    headers={"Content-Type": OCTET_STREAM},
-                )
+                headers = {"Content-Type": OCTET_STREAM}
+                if os.environ.get("K_SERVICE"):
+                    u = urlsplit(self._entry.url)
+                    t = await client.get(
+                        METADATA_IDENTITY_URL,
+                        params={"audience": f"{u.scheme}://{u.netloc}"},
+                        headers={"Metadata-Flavor": "Google"},
+                    )
+                    t.raise_for_status()
+                    headers["Authorization"] = f"Bearer {t.text}"
+                r = await client.post(url, content=audio_bytes, headers=headers)
                 r.raise_for_status()
             except httpx.HTTPError as exc:
                 raise PluginUnavailableError(f"POST {url}: {exc}") from exc
