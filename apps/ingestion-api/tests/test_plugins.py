@@ -268,3 +268,33 @@ def test_plugin_client_detect_returns_none_when_missing():
     with _mock_client(handler) as c:
         plugin = PluginDispatcher(_entry(), client=c)
         assert plugin.detect(media_bytes=b"raw", mime_type="audio/wav") is None
+
+
+def _detect_handler(seen: list):
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        if request.url.host == "metadata.google.internal":
+            return httpx.Response(200, text="id-token")
+        return httpx.Response(200, json={"bindingValue": None})
+    return handler
+
+
+def test_plugin_client_sends_id_token_on_cloud_run(monkeypatch):
+    monkeypatch.setenv("K_SERVICE", "c2pa-ingestion")
+    seen: list = []
+    with _mock_client(_detect_handler(seen)) as c:
+        PluginDispatcher(_entry(url="https://vigil.example.com/"), client=c).detect(
+            media_bytes=b"x", mime_type="audio/wav"
+        )
+    meta, call = seen
+    assert meta.url.params["audience"] == "https://vigil.example.com"
+    assert meta.headers["Metadata-Flavor"] == "Google"
+    assert call.headers["Authorization"] == "Bearer id-token"
+
+
+def test_plugin_client_sends_no_token_off_cloud_run(monkeypatch):
+    monkeypatch.delenv("K_SERVICE", raising=False)
+    seen: list = []
+    with _mock_client(_detect_handler(seen)) as c:
+        PluginDispatcher(_entry(), client=c).detect(media_bytes=b"x", mime_type="audio/wav")
+    assert len(seen) == 1 and "Authorization" not in seen[0].headers

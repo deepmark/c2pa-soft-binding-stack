@@ -37,12 +37,18 @@ plugins that ignore the header.
 
 Bytes are exchanged in raw HTTP bodies, so plugin containers can run on
 hosts independent from ingestion-api (no shared filesystem required).
+
+On Cloud Run, every request carries a Google ID token for the plugin's
+origin, so plugins deployed as private Cloud Run services (IAM invoker
+auth) accept it. Plugins without auth ignore the header.
 """
 from __future__ import annotations
 
 import base64
+import os
 import secrets
 from dataclasses import dataclass
+from urllib.parse import urlsplit
 
 import httpx
 
@@ -57,6 +63,9 @@ logger = get_logger(__name__)
 BINDING_VALUE_HEADER = "X-Binding-Value"
 MEDIA_TYPE_HEADER = "X-Media-Type"
 OCTET_STREAM = "application/octet-stream"
+METADATA_IDENTITY_URL = (
+    "http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/identity"
+)
 
 # Process-local cache for ``/info`` results, keyed on the plugin URL.
 # No TTL: assumes plugin redeploys are paired with a rolling restart of
@@ -213,7 +222,26 @@ class PluginDispatcher:
         headers = dict(base or {})
         if self._request_id:
             headers[REQUEST_ID_HEADER] = self._request_id
+        token = self._id_token()
+        if token:
+            headers["Authorization"] = f"Bearer {token}"
         return headers
+
+    def _id_token(self) -> str | None:
+        """Google ID token for the plugin origin; None off Cloud Run (local/docker-compose)."""
+        if not os.environ.get("K_SERVICE"):
+            return None
+        u = urlsplit(self._entry.url)
+        try:
+            r = self._client.get(
+                METADATA_IDENTITY_URL,
+                params={"audience": f"{u.scheme}://{u.netloc}"},
+                headers={"Metadata-Flavor": "Google"},
+            )
+            r.raise_for_status()
+        except httpx.HTTPError as exc:
+            raise PluginUnavailableError(f"ID token for {self.alg!r}: {exc}") from exc
+        return r.text
 
     def _get_json(self, path: str) -> dict:
         url = self._url(path)

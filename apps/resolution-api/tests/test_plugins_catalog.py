@@ -115,3 +115,35 @@ class TestLoadAllPlugins:
         ):
             entries = await load_all_plugins()
         assert entries == []
+
+
+class TestDetectIdToken:
+    async def _detect(self, monkeypatch, seen):
+        import httpx
+
+        from resolution_api.services import plugins_catalog as pc
+
+        def handler(request):
+            seen.append(request)
+            if request.url.host == "metadata.google.internal":
+                return httpx.Response(200, text="id-token")
+            return httpx.Response(200, json={"bindingValue": "v"})
+
+        real = httpx.AsyncClient
+        monkeypatch.setattr(pc.httpx, "AsyncClient", lambda **kw: real(transport=httpx.MockTransport(handler), **kw))
+        entry = pc.PluginEntry(alg="a", type="watermark", binding_bits=20, media_types=("audio/wav",), url="https://vigil.example.com")
+        return await pc.AsyncPluginClient(entry).detect(audio_bytes=b"x")
+
+    async def test_sends_id_token_on_cloud_run(self, monkeypatch):
+        monkeypatch.setenv("K_SERVICE", "c2pa-resolution")
+        seen = []
+        assert await self._detect(monkeypatch, seen) == "v"
+        meta, call = seen
+        assert meta.url.params["audience"] == "https://vigil.example.com"
+        assert call.headers["Authorization"] == "Bearer id-token"
+
+    async def test_no_token_off_cloud_run(self, monkeypatch):
+        monkeypatch.delenv("K_SERVICE", raising=False)
+        seen = []
+        assert await self._detect(monkeypatch, seen) == "v"
+        assert len(seen) == 1 and "Authorization" not in seen[0].headers
