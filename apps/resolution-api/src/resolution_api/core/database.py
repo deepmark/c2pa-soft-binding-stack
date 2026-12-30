@@ -1,5 +1,5 @@
 """
-Async MongoDB connection management, indexes, and the manifest GridFS bucket.
+Async MongoDB connection management, indexes, and the manifest blob store.
 
 Owned by the resolution API only. Ingestion has been split into a separate
 service (``ingestion-api``) which keeps its artifacts on the filesystem;
@@ -16,6 +16,7 @@ from motor.motor_asyncio import (
 )
 from pymongo import ASCENDING
 
+from resolution_api.core.blobs import ManifestBlobs
 from resolution_api.core.config import settings
 
 
@@ -23,6 +24,7 @@ class MongoDB:
     client: AsyncIOMotorClient | None = None
     db: AsyncIOMotorDatabase | None = None
     fs: AsyncIOMotorGridFSBucket | None = None
+    blobs: ManifestBlobs | None = None
 
     @classmethod
     async def connect(cls) -> None:
@@ -30,11 +32,22 @@ class MongoDB:
             settings.mongodb_url,
             serverSelectionTimeoutMS=5_000,
             maxPoolSize=50,
-            retryWrites=True,
+            # retryWrites comes from the connection string (driver default:
+            # on). Firestore with MongoDB compatibility needs retryWrites=false.
             uuidRepresentation="standard",
         )
         cls.db = cls.client[settings.mongodb_database]
-        cls.fs = AsyncIOMotorGridFSBucket(cls.db, bucket_name=settings.manifest_blobs_bucket)
+        cls.fs = (
+            AsyncIOMotorGridFSBucket(cls.db, bucket_name=settings.manifest_blobs_bucket)
+            if settings.manifest_blobs_gridfs
+            else None
+        )
+        gcs_bucket = None
+        if settings.manifest_blobs_gcs_bucket:
+            from google.cloud import storage
+
+            gcs_bucket = storage.Client().bucket(settings.manifest_blobs_gcs_bucket)
+        cls.blobs = ManifestBlobs(gcs_bucket=gcs_bucket, gridfs=cls.fs)
 
         await cls.client.admin.command("ping")
         await cls._ensure_indexes()
@@ -86,6 +99,6 @@ def get_supported_algorithms_collection() -> AsyncIOMotorCollection:
     return MongoDB.db[settings.supported_algorithms_collection]
 
 
-def get_manifest_blobs_bucket() -> AsyncIOMotorGridFSBucket:
-    assert MongoDB.fs is not None, "MongoDB not connected"
-    return MongoDB.fs
+def get_manifest_blobs() -> ManifestBlobs:
+    assert MongoDB.blobs is not None, "MongoDB not connected"
+    return MongoDB.blobs

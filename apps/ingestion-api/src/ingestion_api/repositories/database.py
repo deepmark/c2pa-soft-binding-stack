@@ -32,7 +32,8 @@ class MongoDB:
             heartbeatFrequencyMS=int(settings.mongo_heartbeat_frequency_s * 1000),
             minPoolSize=settings.mongo_min_pool_size,
             maxPoolSize=settings.mongo_max_pool_size,
-            retryWrites=True,
+            # retryWrites comes from the connection string (driver default:
+            # on). Firestore with MongoDB compatibility needs retryWrites=false.
             uuidRepresentation="standard",
         )
         cls.db = cls.client[settings.mongodb_database]

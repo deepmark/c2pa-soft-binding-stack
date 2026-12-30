@@ -6,6 +6,8 @@ from unittest.mock import AsyncMock, patch
 import pytest
 from httpx import ASGITransport, AsyncClient
 
+from resolution_api.core.blobs import ManifestBlobs
+
 
 class _FakeCursor:
     """Lightweight cursor stub whose .to_list() is a coroutine."""
@@ -59,7 +61,15 @@ def mock_fs():
 
 
 @pytest.fixture()
-async def client(mock_manifests_col, mock_bindings_col, mock_algorithms_col, mock_fs):
+def mock_gcs_bucket():
+    return None  # GridFS-only by default; GCS tests override with a FakeBucket
+
+
+@pytest.fixture()
+async def client(
+    mock_manifests_col, mock_bindings_col, mock_algorithms_col, mock_fs, mock_gcs_bucket
+):
+    blobs = ManifestBlobs(gcs_bucket=mock_gcs_bucket, gridfs=mock_fs)
     with (
         patch("resolution_api.core.database.MongoDB.connect", new_callable=AsyncMock),
         patch("resolution_api.core.database.MongoDB.close", new_callable=AsyncMock),
@@ -72,16 +82,16 @@ async def client(mock_manifests_col, mock_bindings_col, mock_algorithms_col, moc
             return_value=mock_bindings_col,
         ),
         patch(
-            "resolution_api.routers.store.get_manifest_blobs_bucket",
-            return_value=mock_fs,
+            "resolution_api.routers.store.get_manifest_blobs",
+            return_value=blobs,
         ),
         patch(
             "resolution_api.routers.fetch.get_manifests_collection",
             return_value=mock_manifests_col,
         ),
         patch(
-            "resolution_api.routers.fetch.get_manifest_blobs_bucket",
-            return_value=mock_fs,
+            "resolution_api.routers.fetch.get_manifest_blobs",
+            return_value=blobs,
         ),
         patch(
             "resolution_api.routers.query.get_soft_bindings_collection",

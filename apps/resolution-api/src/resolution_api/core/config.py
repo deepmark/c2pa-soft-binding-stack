@@ -22,7 +22,13 @@ class Settings(BaseSettings):
     manifests_collection: str = "manifests"
     soft_bindings_collection: str = "soft_bindings"
     supported_algorithms_collection: str = "supported_algorithms"
-    manifest_blobs_bucket: str = "manifest_blobs"
+    manifest_blobs_bucket: str = "manifest_blobs"  # GridFS bucket name (legacy records)
+    # GCS bucket for manifest store blobs. Empty = store new blobs in GridFS
+    # (local development). See core/blobs.py.
+    manifest_blobs_gcs_bucket: str = ""
+    # Read/delete legacy GridFS blobs. Must be off on Firestore with MongoDB
+    # compatibility, which has no GridFS.
+    manifest_blobs_gridfs: bool = True
 
     # API metadata
     api_title: str = "C2PA Soft Binding Resolution API"
