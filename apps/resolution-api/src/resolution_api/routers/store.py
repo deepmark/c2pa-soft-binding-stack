@@ -12,7 +12,7 @@ from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import Response
 
 from resolution_api.core.database import (
-    get_manifest_blobs_bucket,
+    get_manifest_blobs,
     get_manifests_collection,
     get_soft_bindings_collection,
 )
@@ -225,22 +225,11 @@ async def add_manifest(
         existing = await manifests_col.find_one({"_id": manifest_id})
 
         if existing is None:
-            # First time we see this manifest — write blobs + record.
+            # First time we see this manifest — write the blob + record.
             # TODO: extract the *active* manifest from the store and
-            # store it as a separate blob (currently we duplicate the
-            # store bytes into both slots).
-            fs = get_manifest_blobs_bucket()
-            store_id = await fs.upload_from_stream(
-                f"{manifest_id}.store", manifest_data,
-            )
-            active_id = await fs.upload_from_stream(
-                f"{manifest_id}.active", manifest_data,
-            )
-            await manifests_col.insert_one({
-                "_id": manifest_id,
-                "manifestStoreFileId": store_id,
-                "activeManifestFileId": active_id,
-            })
+            # store it as a separate blob.
+            blob_fields = await get_manifest_blobs().put(manifest_id, manifest_data)
+            await manifests_col.insert_one({"_id": manifest_id, **blob_fields})
         # else: idempotent re-push, blobs + record already there.
 
         result = ManifestCreateResult(manifestId=manifest_id)
@@ -294,15 +283,8 @@ async def delete_manifest(manifestId: str):
                 detail="C2PA Manifest Store not found",
             )
 
-        # Delete GridFS blobs
-        fs = get_manifest_blobs_bucket()
-        for key in ("manifestStoreFileId", "activeManifestFileId"):
-            file_id = manifest_doc.get(key)
-            if file_id is not None:
-                try:
-                    await fs.delete(file_id)
-                except Exception:
-                    pass
+        # Delete the blobs (GCS object and/or legacy GridFS files)
+        await get_manifest_blobs().delete(manifest_doc)
 
         await manifests_col.delete_one({"_id": manifestId})
 

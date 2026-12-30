@@ -39,10 +39,10 @@ All in the `c2pa` database by default (configurable via `MONGODB_DATABASE`):
 
 | Collection | Purpose |
 |------------|---------|
-| `manifests` | One doc per stored manifest (ID + GridFS file refs) |
+| `manifests` | One doc per stored manifest: ID + GCS object name (`manifestStoreObject`), or GridFS file refs for older records |
 | `soft_bindings` | Binding lookups: `{alg, value, manifestId}` |
 | `supported_algorithms` | Algorithm catalog: `{alg, type, bindingBits, mediaTypes, url}` |
-| `manifest_blobs.*` | GridFS bucket for raw manifest bytes |
+| `manifest_blobs.*` | GridFS bucket for raw manifest bytes (only without `MANIFEST_BLOBS_GCS_BUCKET`) |
 
 ## Config
 
@@ -56,7 +56,9 @@ Settings: `src/resolution_api/core/config.py`. Override via env vars or `.env`.
 | `MANIFESTS_COLLECTION` | `manifests` | Stored manifest metadata collection |
 | `SOFT_BINDINGS_COLLECTION` | `soft_bindings` | Binding lookup collection |
 | `SUPPORTED_ALGORITHMS_COLLECTION` | `supported_algorithms` | Shared plugin catalog collection |
-| `MANIFEST_BLOBS_BUCKET` | `manifest_blobs` | GridFS bucket for manifest bytes |
+| `MANIFEST_BLOBS_GCS_BUCKET` | _(empty)_ | GCS bucket for manifest bytes (`manifests/<manifestId>.c2pa`). Empty stores new manifests in GridFS (local development) |
+| `MANIFEST_BLOBS_GRIDFS` | `true` | Read and delete manifests stored in GridFS. Set `false` on Firestore with MongoDB compatibility, which has no GridFS |
+| `MANIFEST_BLOBS_BUCKET` | `manifest_blobs` | GridFS bucket name for those manifests |
 | `LOG_LEVEL` | `INFO` | Logging level |
 | `LOG_JSON` | `false` | JSON-formatted log output |
 

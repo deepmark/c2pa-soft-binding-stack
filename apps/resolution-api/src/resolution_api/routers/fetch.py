@@ -4,12 +4,11 @@ Fetch route group
 Retrieves C2PA Manifest Stores using provided identifiers, or verifies a
 supplied receipt.
 """
-import io
 
 from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import Response
 
-from resolution_api.core.database import get_manifest_blobs_bucket, get_manifests_collection
+from resolution_api.core.database import get_manifest_blobs, get_manifests_collection
 from resolution_api.core.logging import get_logger
 from resolution_api.models import ManifestReceipt
 
@@ -65,18 +64,12 @@ async def get_manifest_by_id(
                 detail="Returning only the active manifest is not yet implemented",
             )
 
-        file_id = manifest_doc.get("manifestStoreFileId")
-        if file_id is None:
+        manifest_data = await get_manifest_blobs().get(manifest_doc)
+        if manifest_data is None:
             raise HTTPException(
                 status_code=404,
                 detail="Manifest data not found",
             )
-
-        # Stream the blob out of GridFS
-        fs = get_manifest_blobs_bucket()
-        buffer = io.BytesIO()
-        await fs.download_to_stream(file_id, buffer)
-        manifest_data = buffer.getvalue()
 
         # Return as application/c2pa content type
         return Response(
